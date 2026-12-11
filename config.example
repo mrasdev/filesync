@@ -1,0 +1,23 @@
+#!/bin/bash
+# shellcheck disable=SC2034
+# filesync configuration
+# Copy to "config" in the same directory and adjust. "config" is not tracked by git.
+
+# Mail with the log of each run
+emailAddress="you@example.com"
+
+# WebDAV source (e.g. Nextcloud), mounted read-only with davfs2
+# Credentials go to /etc/davfs2/secrets, not here
+DAV_URL=https://cloud.example.com/remote.php/dav/files/user
+DAV_MP=/mnt/webdav/
+CLOUD_TARGET=/srv/filesync/cloud/
+
+# Remote directory via rsync over ssh (host alias from ~/.ssh/config, key-based login)
+WEB_SOURCE=webspace:path/to/backups/
+WEB_TARGET=/srv/filesync/web/
+WEB_KEEP_DAYS=2     # delete local files older than this after a successful sync
+WEB_BWLIMIT=1000    # rsync --bwlimit in KiB/s
+
+# Limits
+RSYNC_TIMEOUT=300   # rsync aborts when no data flows for 5 minutes
+MAX_RUNTIME=4h      # hard limit per rsync run

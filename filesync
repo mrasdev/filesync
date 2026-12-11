@@ -1,0 +1,150 @@
+#!/bin/bash
+# One-way pull of a WebDAV share (read-only davfs2 mount) and a remote directory
+# (rsync over ssh) to local storage, with a mail report.
+
+# shellcheck source=config.example
+source "$(dirname "$(readlink -f "$0")")/config" || { echo "ERROR: config not found, copy config.example to config"; exit 1; }
+
+email_infomsg=""
+email_logmsg=""
+email_errormsg=""
+
+# Background: a hanging davfs mount once blocked rsync for hours (process in
+# state D), which also blocked the container status on the Proxmox host.
+# Hence read-only mount, timeouts, lock and cleanup of stale mounts.
+# ssh for the remote directory: do not wait forever for a connection, never interactive
+export RSYNC_RSH="ssh -o ConnectTimeout=30 -o BatchMode=yes"
+
+function cleanup_mount ()
+{
+	# also catch broken mounts (mountpoint -q fails on those)
+	if mountpoint -q $DAV_MP || grep -q " ${DAV_MP%/} " /proc/mounts; then
+		umount $DAV_MP 2>/dev/null || umount -l $DAV_MP 2>/dev/null
+	fi
+}
+
+
+function infomsg ()  # message
+{
+	timestamp=$(date '+%d.%m.%Y %H:%M:%S')
+	email_infomsg+="$timestamp $1\n"
+	echo "> $1"
+}
+
+function logmsg ()  # message
+{
+	timestamp=$(date '+%d.%m.%Y %H:%M:%S')
+	email_logmsg+="$timestamp $1\n"
+	echo $1
+}
+
+function runcmd ()  # commandline to execute, skiperrorcheck
+{
+	logmsg "$1"
+	# 9>&-: child processes (e.g. the davfs daemon) do not inherit the lock
+	output=`$1 9>&-`
+	exitcode=$?
+	if [[ "$2" = "skiperrorcheck" ]] ; then
+		 logmsg "Skip errorcheck"
+	else
+		if [ $exitcode -ne 0 ] ; then
+			errormsg "$1" $exitcode
+		fi
+	fi
+	if [[ ! -z "${output}" ]] ; then
+		email_logmsg+="$output\n"
+	fi
+	return $exitcode
+}
+
+function errormsg ()  # message, exitcode
+{
+	timestamp=$(date '+%d.%m.%Y %H:%M:%S')
+	if [[ -z "${2}" ]] ; then
+		email_errormsg+="$timestamp ERROR: $1\n"
+	else
+		email_errormsg+="$timestamp ERROR: $1, exitcode: $2\n"
+	fi
+	echo $1
+}
+
+function send_email ()
+{
+	if [[ -z "${email_errormsg}" ]] ; then
+		subject="$(basename "$0") OK"
+	else
+		subject="$(basename "$0") ERROR"
+	fi
+	date_end=$(date '+%d.%m.%Y %H:%M:%S')
+	echo -e "$date_start ### START ###\n$email_infomsg $date_end #### END ###\n" >> email.txt
+	if [[ ! -z "${email_errormsg}" ]] ; then
+		echo -e "ERRORS:\n\n$email_errormsg" >> email.txt
+	fi
+	if [[ ! -z "${email_logmsg}" ]] ; then
+		echo -e "DETAILS:\n\n$email_logmsg" >> email.txt
+	fi
+    mail $emailAddress -s "$subject" < email.txt
+	rm email.txt
+	exit 0
+}
+
+function error_check ()
+{
+	if [[ ! -z "${email_errormsg}" ]] ; then
+		send_email
+	fi
+}
+
+function sync_cloud ()
+{
+	mp=$DAV_MP
+	# remove leftovers of an aborted run (hanging davfs mount)
+	cleanup_mount
+	infomsg "Mounting WebDAV share (read-only)"
+	# ro: one-way sync enforced, the WebDAV source is never changed from here
+	runcmd "timeout 120 mount.davfs -o ro $DAV_URL $mp"
+	error_check
+	if ! mountpoint -q $mp; then
+		errormsg "WebDAV share not mounted, sync skipped"
+		error_check
+	fi
+	# protection: an empty/unreadable source must not empty the local copy via --delete
+	if [ -z "$(timeout 120 ls -A $mp 2>/dev/null)" ]; then
+		errormsg "WebDAV share empty or not readable, sync skipped"
+		error_check
+	fi
+	infomsg "Sync WebDAV files"
+	runcmd "timeout -k 5m $MAX_RUNTIME rsync -havz --delete --timeout=$RSYNC_TIMEOUT --no-perms --no-group --no-owner $mp $CLOUD_TARGET"
+	infomsg "Unmounting WebDAV share"
+	cleanup_mount
+}
+
+function sync_web ()
+{
+	infomsg "Sync remote files"
+	if runcmd "timeout -k 5m $MAX_RUNTIME rsync -rtp -vP --bwlimit=$WEB_BWLIMIT --timeout=$RSYNC_TIMEOUT $WEB_SOURCE $WEB_TARGET"; then
+		# clean up old local copies only if the sync succeeded
+		runcmd "find $WEB_TARGET -mindepth 2 -mtime +$WEB_KEEP_DAYS -type f -exec rm -rv {} +"
+	else
+		infomsg "Sync failed, old local files kept"
+	fi
+}
+
+#main
+
+# only one run at a time (otherwise cron starts a second one next to a hanging one)
+exec 9>/var/lock/filesync.lock
+if ! flock -n 9; then
+	date_start=$(date '+%d.%m.%Y %H:%M:%S')
+	errormsg "previous run still active, aborted"
+	send_email
+fi
+# always unmount, also on abort/error
+trap cleanup_mount EXIT
+# on external abort (session closed, Ctrl+C) exit cleanly so that the EXIT trap unmounts
+trap 'exit 1' HUP INT TERM
+
+date_start=$(date '+%d.%m.%Y %H:%M:%S')
+sync_cloud
+sync_web
+send_email
