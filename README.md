@@ -21,7 +21,7 @@ Then set up davfs2 credentials, the ssh host alias and a cron job, see [Installa
 3. Mount the WebDAV share read-only with davfs2 (timeout 120 s).
 4. Skip the WebDAV sync if the mount failed or the share is empty or not readable, so that `--delete` never empties the local copy.
 5. `rsync --delete` from the mount to the local target, then unmount.
-6. `rsync` the remote directory over ssh to its local target, with bandwidth limit. Only if that succeeded, delete local files older than `WEB_KEEP_DAYS` in subdirectories of the target (the remote side keeps rotating its backups).
+6. `rsync` the remote directory over ssh to its local target as a mirror (`--delete`, optional bandwidth limit `WEB_BWLIMIT`). Skipped if the remote listing is empty or unreadable, so a broken connection never empties the local copy. History of old backups is left to the backup of the local storage.
 7. Mail a summary with errors and command output. The subject is `filesync OK` or `filesync ERROR`.
 
 ### Why so many safeguards

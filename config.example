@@ -15,8 +15,7 @@ CLOUD_TARGET=/srv/filesync/cloud/
 # Remote directory via rsync over ssh (host alias from ~/.ssh/config, key-based login)
 WEB_SOURCE=webspace:path/to/backups/
 WEB_TARGET=/srv/filesync/web/
-WEB_KEEP_DAYS=2     # delete local files older than this after a successful sync
-WEB_BWLIMIT=1000    # rsync --bwlimit in KiB/s
+WEB_BWLIMIT=0       # rsync --bwlimit in KiB/s, 0 = no limit
 
 # Limits
 RSYNC_TIMEOUT=300   # rsync aborts when no data flows for 5 minutes

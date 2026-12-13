@@ -121,13 +121,14 @@ function sync_cloud ()
 
 function sync_web ()
 {
-	infomsg "Sync remote files"
-	if runcmd "timeout -k 5m $MAX_RUNTIME rsync -rtp -vP --bwlimit=$WEB_BWLIMIT --timeout=$RSYNC_TIMEOUT $WEB_SOURCE $WEB_TARGET"; then
-		# clean up old local copies only if the sync succeeded
-		runcmd "find $WEB_TARGET -mindepth 2 -mtime +$WEB_KEEP_DAYS -type f -exec rm -rv {} +"
-	else
-		infomsg "Sync failed, old local files kept"
+	infomsg "Sync remote files (mirror)"
+	# protection: an empty/unreadable source must not empty the local copy via --delete
+	if ! timeout 120 rsync --list-only $WEB_SOURCE 2>/dev/null | grep -q '^-'; then
+		errormsg "Remote source empty or not readable, sync skipped"
+		return
 	fi
+	# local copy mirrors the remote directory, history is kept by the backup NAS
+	runcmd "timeout -k 5m $MAX_RUNTIME rsync -rt -v --partial --delete --bwlimit=$WEB_BWLIMIT --timeout=$RSYNC_TIMEOUT $WEB_SOURCE $WEB_TARGET" || infomsg "Sync failed"
 }
 
 #main
