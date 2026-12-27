@@ -57,6 +57,25 @@ function runcmd ()  # commandline to execute, skiperrorcheck
 	return $exitcode
 }
 
+function runcmd_retry ()  # commandline, attempts, pause in s
+{
+	# a dropped connection is retried, rsync resumes from the partial file
+	local try
+	for ((try=1; try<=$2; try++)); do
+		logmsg "$1 (attempt $try/$2)"
+		output=`$1 9>&-`
+		exitcode=$?
+		[[ -n "${output}" ]] && email_logmsg+="$output\n"
+		[ $exitcode -eq 0 ] && return 0
+		logmsg "exitcode $exitcode"
+		# 1-4: syntax/protocol errors, a retry does not help
+		case $exitcode in 1|2|3|4) break ;; esac
+		[ $try -lt $2 ] && sleep $3
+	done
+	errormsg "$1" $exitcode
+	return $exitcode
+}
+
 function errormsg ()  # message, exitcode
 {
 	timestamp=$(date '+%d.%m.%Y %H:%M:%S')
@@ -128,7 +147,7 @@ function sync_web ()
 		return
 	fi
 	# local copy mirrors the remote directory, history is kept by the backup NAS
-	runcmd "timeout -k 5m $MAX_RUNTIME rsync -rt -v --partial --delete --bwlimit=$WEB_BWLIMIT --timeout=$RSYNC_TIMEOUT $WEB_SOURCE $WEB_TARGET" || infomsg "Sync failed"
+	runcmd_retry "timeout -k 5m $MAX_RUNTIME rsync -rt -v --partial-dir=.rsync-partial --delete --bwlimit=$WEB_BWLIMIT --timeout=$RSYNC_TIMEOUT $WEB_SOURCE $WEB_TARGET" $WEB_RETRIES $WEB_RETRY_PAUSE || infomsg "Sync failed"
 }
 
 #main

@@ -20,3 +20,5 @@ WEB_BWLIMIT=0       # rsync --bwlimit in KiB/s, 0 = no limit
 # Limits
 RSYNC_TIMEOUT=300   # rsync aborts when no data flows for 5 minutes
 MAX_RUNTIME=4h      # hard limit per rsync run
+WEB_RETRIES=3       # attempts for the remote sync
+WEB_RETRY_PAUSE=60  # seconds between attempts
